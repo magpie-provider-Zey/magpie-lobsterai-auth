@@ -2,6 +2,15 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.5.1] - 2026-12-18
+
+### 修复
+
+- 模型目录 HTTP 403 业务码 `40302`（`accountAccess.state=TEMP_RESTRICTED`）：保留兜底目录，把服务端限制原文、恢复时间和业务码作为 `magpie.fellBackWhy` 展示给 magpie；按 `restrictedUntil` 退避，期间不重复请求账号接口；不标记 `signIn: expired`。
+- 上下文窗口对齐官方公开模型目录（2026-12-18 实读 23 个文本模型）：`deepseek-v4.1-flash-1214` 由 400K 改为服务端授权上限 1,000,000（默认 400K，可选 400K/600K/800K/1M）；`qwen4-max` 从 0 改为 400,000；新增 `glm-5.4`、`MiniMax-M4` 兜底（400,000）。
+- 低于 1M 的模型按最终 `limit.context` 自动写 `tag`（`400K`、`262K`、`256K`），弥补宿主只给 ≥1M 画上下文徽章；配置迁移会刷新旧静态 `limit` 并移除过期的 `<1M` 标签。
+- 测试：新增 `test/restriction-catalog.test.mjs`（6 项），覆盖 40302 解析/退避、模型上下文与 tag、配置迁移；`node --test` 33/33，`npm run check` 通过。
+
 ## [0.5.0] - 2026-12-17
 
 ### 新增

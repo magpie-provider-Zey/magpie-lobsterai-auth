@@ -1,6 +1,6 @@
 {
   "name": "magpie-lobsterai-auth",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Unofficial OpenCode / Magpie provider plugin for NetEase Youdao LobsterAI (有道龙虾): browser sign-in, live plan models, token refresh and credit usage.",
   "type": "module",
   "main": "./index.mjs",
@@ -47,7 +47,7 @@
   },
   "scripts": {
     "test": "node --test",
-    "check": "node --check index.mjs && node --check lib/attribution.mjs && node --check lib/auth.mjs && node --check lib/catalog.mjs && node --check lib/checkin.mjs && node --check lib/constants.mjs && node --check lib/echo-model.mjs && node --check lib/icon.mjs && node --check lib/identity.mjs && node --check lib/model-ids.mjs && node --check lib/request.mjs && node --check lib/sse.mjs && node --check lib/usage.mjs && node --check lib/util.mjs"
+    "check": "node --check index.mjs && node --check lib/attribution.mjs && node --check lib/auth.mjs && node --check lib/catalog.mjs && node --check lib/checkin.mjs && node --check lib/constants.mjs && node --check lib/echo-model.mjs && node --check lib/icon.mjs && node --check lib/identity.mjs && node --check lib/model-ids.mjs && node --check lib/request.mjs && node --check lib/restriction.mjs && node --check lib/sse.mjs && node --check lib/usage.mjs && node --check lib/util.mjs"
   },
   "magpie": {
     "name": "LobsterAI",

@@ -6,7 +6,8 @@
 
 ### LobsterAI plan models in magpie: browser sign-in, dynamic catalog, thinking levels, token renewal, real credit usage and daily check-in.
 
-[![version](https://img.shields.io/badge/version-0.5.0-111111)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.5.1-111111)](CHANGELOG.md)
+[![models](https://img.shields.io/badge/models-23%20fallback-6ea8fe)](#models)
 [![license](https://img.shields.io/badge/license-MIT-111111)](LICENSE)
 
 <sub>Private repository · invited members only · based on <code>BowlongRise/magpie-lobsterai-auth</code> 0.4.0 · maintained by <a href="https://github.com/Zey0829">Zey0829</a></sub>
@@ -31,7 +32,8 @@ Public model ids hide upstream raw ids:
 | `doubao-seed-2-1-pro` | Doubao-Seed-2.1-Pro | `doubao-seed-2-1-pro-260915` | Date suffix hidden |
 | `deepseek-v4-pro`, `deepseek-v4-flash`, `qwen4-max`, `qwen3.8-max`, `qwen3.8-flash`, `glm-5.3-flash`, `glm-5.3`, `kimi-k3.1-pro`, `kimi-k3`, `MiniMax-M3`, and others | Same as id | Same as id | Static fallback; live catalog replaces it |
 
-- Context options accept only integers in the 400K–1M range; output limits come from `maxTokens` (Kimi K3 is 1,048,576).
+- Context options accept only integers in the 400K–1M range; output limits come from `maxTokens` (Kimi K3 is 1,048,576). The static fallback is aligned with the official public `GET /api/models/pricing-catalog` (23 text models read on 2026-12-18): `deepseek-flash` defaults to 400K with selectable 400K/600K/800K/1M, and the plugin reports the authorized ceiling 1,000,000; `qwen4-max` is 400,000; `glm-5.4` and `MiniMax-M4` are 400,000.
+- Magpie draws its own context badge only for >= 1M; models below 1M carry a `tag` (`400K`, `262K`, `256K`) generated from the final `limit.context`.
 - `supportsImage` / `supportsVideo` set input modalities; `agenticReady:false` disables `tool_call` / `toolcall`.
 - Models with no thinking levels do not advertise reasoning variants.
 - Requests map public ids back to upstream raw ids. Response `model` echoes are normalized to the public id only when equivalent (including known aliases such as `deepseek-flash-youdaoinner`); real model switches and unknown labels pass through unchanged. JSON and SSE share the rule; untouched SSE frames stay byte-identical.
@@ -58,6 +60,7 @@ Token handling:
 - Chat requests send the official trace headers (`traceparent`, `x-lobster-turn-id`, `x-lobster-user-message` clipped to 200 characters), plus `accept-language`, `sec-fetch-*`, and `priority`.
 - JSON requests default to `Content-Type: application/json`.
 - A 401 triggers one token refresh and retry; if the retry still fails, the response is marked `X-Magpie-Sign-In: kept` instead of immediately treating the account as expired.
+- An HTTP 403 with business code `40302` / `data.accountAccess.state=TEMP_RESTRICTED` is not treated as an expired sign-in: the static catalog is kept, the server message and code are shown as magpie's `fellBackWhy`, and the account is not asked again before `restrictedUntil`.
 - Model error responses keep upstream status and body; `retry-after` / `retry-after-ms` are preserved.
 
 ## Quota and daily check-in
@@ -85,12 +88,13 @@ magpie plugin add github:magpie-provider-Zey/magpie-lobsterai-auth
 ```
 
 ```bash
-npm test       # 27 tests
+npm test       # 33 tests
 npm run check  # syntax check
 ```
 
 ## Evidence and provenance
 
+- 2026-12-18: `node --test` 33/33 pass; `npm run check` passes. Read-only probes: `/api/models/available` returned HTTP 403 `code=40302` (`TEMP_RESTRICTED`, `restrictedUntil=2026-12-18T11:30:49.513Z`) for this account, the same with a minimal Bearer-only request; anonymous returned 401 `40100`; `/api/user/quota` and `/api/user/profile-summary` still returned 200 `code=0`; public `GET /api/models/pricing-catalog` returned 200 `code=0` with 23 text models.
 - 2026-12-17: `node --test` 27/27 pass; `npm run check` passes; the installed copy passes the same suite. Coverage includes public ids, raw request mapping, JSON/SSE echo, real-model passthrough, config migration, check-in `403` / `51102` / `51106→51104`, refresh coordination, context option filtering, and `agenticReady`.
 - Anti-fingerprint baseline was checked against the LobsterAI 2026.12.11 desktop client: attribution fields, client version/UA, capability header scope, and check-in idempotency key.
 - No live chat, check-in, or login request was sent to the restricted account during this change.

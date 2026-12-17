@@ -32,6 +32,13 @@ import {
 import { ICON_DATA_URI } from "./lib/icon.mjs";
 import { publicModelIdOf } from "./lib/model-ids.mjs";
 import { authorizedFetch, refreshAuth, requestHeaders } from "./lib/request.mjs";
+import {
+  accountRestrictionFromResponse,
+  accountRestrictionReason,
+  activeRestriction,
+  clearRestriction,
+  rememberRestriction,
+} from "./lib/restriction.mjs";
 import { claimDailyCheckIn } from "./lib/checkin.mjs";
 import { isExpiredCode, normalizeQuota } from "./lib/usage.mjs";
 import { firstString, parseJson } from "./lib/util.mjs";
@@ -76,6 +83,22 @@ async function readCreditProfile(ctx, auth) {
 
 function authFailure(message) {
   return Object.assign(new Error(message), { signIn: "expired" });
+}
+
+// Magpie shows this inside "provider couldn't fetch its model list: <why>".
+// The symbol is read directly from the returned object by the host.
+const FELL_BACK = Symbol.for("magpie.fellBack");
+const FELL_BACK_WHY = Symbol.for("magpie.fellBackWhy");
+
+function fallbackModels(models, why) {
+  const out = { ...models };
+  out[FELL_BACK] = true;
+  if (why) out[FELL_BACK_WHY] = why;
+  return out;
+}
+
+function restrictedFallback(have, restriction) {
+  return fallbackModels(have, accountRestrictionReason(restriction));
 }
 
 async function readAuth(getAuth) {
@@ -188,12 +211,19 @@ export async function LobsterAIAuthPlugin({ client, magpie } = {}) {
       for (const [key, value] of Object.entries(was.models ?? {})) {
         const publicId = publicModelIdOf(key);
         const staticBase = staticModels[publicId];
-        sanitizedModels[publicId] = {
-          ...value,
+        const previous = value && typeof value === "object" ? { ...value } : {};
+        const next = {
+          ...previous,
           id: publicId,
           ...(staticBase?.apiId ? { apiId: staticBase.apiId } : {}),
           ...(staticBase?.name ? { name: staticBase.name } : {}),
+          ...(staticBase?.limit ? { limit: staticBase.limit } : {}),
         };
+        if (staticBase) {
+          if (staticBase.tag) next.tag = staticBase.tag;
+          else delete next.tag;
+        }
+        sanitizedModels[publicId] = next;
       }
       cfg.provider[PROVIDER] = {
         name: PROVIDER_NAME,
@@ -442,6 +472,8 @@ export async function LobsterAIAuthPlugin({ client, magpie } = {}) {
       async models(provider, { auth } = {}) {
         const have = provider?.models ?? {};
         if (!auth?.access && !auth?.refresh) return have;
+        const restricted = activeRestriction(auth);
+        if (restricted) return restrictedFallback(have, restricted);
         try {
           const response = await authorizedFetch(
             withQuery(MODELS_PATH, auth),
@@ -449,6 +481,11 @@ export async function LobsterAIAuthPlugin({ client, magpie } = {}) {
             { getAuth: async () => auth, client, fetchImpl: fetch },
           );
           const body = await responseJson(response);
+          const restriction = accountRestrictionFromResponse(response.status, body);
+          if (restriction) {
+            rememberRestriction(auth, restriction);
+            return restrictedFallback(have, restriction);
+          }
           const kept = response.headers.get("X-Magpie-Sign-In") === "kept";
           if (!kept && (response.status === 401 || isExpiredCode(body?.code))) {
             throw authFailure(
@@ -458,6 +495,7 @@ export async function LobsterAIAuthPlugin({ client, magpie } = {}) {
           if (!response.ok || !body || body.code !== 0 || !Array.isArray(body.data)) {
             return have;
           }
+          clearRestriction(auth);
           const accessible = body.data.filter(
             (model) =>
               model?.accessible !== false &&
