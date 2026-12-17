@@ -2,6 +2,14 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.5.2] - 2026-12-18
+
+### 修复
+
+- 40302 账号限制改为落盘持久化并覆盖全部账号钩子：状态以账号哈希写入 `~/.cache/magpie/lobsterai-restrictions.json`（`LOBSTERAI_RESTRICTION_FILE` 可覆盖），跨网关重启、插件重载和其他 magpie 进程共享；`provider.models`、`usage`、`checkin`、`loader` 聊天与 `auth.refresh` 在恢复时间前全部本地拒绝，0 上游请求。
+- 修复 40302 只拦模型目录导致签到等其他钩子仍撞限制接口的问题；签到/额度/聊天响应出现 40302 时也会立即记住限制。结构化 `restrictedUntil` 缺失时从服务端原文解析恢复时间，仍无恢复时间则保守锁定 24 小时；不再使用 5 分钟短冷却。
+- 测试：新增持久化、原文时间解析、签到 40302 记忆与全钩子零网络用例；`node --test` 35/35，`npm run check` 通过。
+
 ## [0.5.1] - 2026-12-18
 
 ### 修复

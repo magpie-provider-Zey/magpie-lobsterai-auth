@@ -101,6 +101,28 @@ function restrictedFallback(have, restriction) {
   return fallbackModels(have, accountRestrictionReason(restriction));
 }
 
+function restrictedResponse(restriction) {
+  const message = accountRestrictionReason(restriction);
+  return new Response(
+    JSON.stringify({
+      error: {
+        message,
+        type: "permission_error",
+        code: "account_restricted",
+        status: 403,
+      },
+    }),
+    {
+      status: 403,
+      headers: {
+        "content-type": "application/json; charset=utf-8",
+        "x-magpie-error-kind": "account_restricted",
+        "x-magpie-sign-in": "kept",
+      },
+    },
+  );
+}
+
 async function readAuth(getAuth) {
   if (!getAuth) return null;
   try {
@@ -373,13 +395,30 @@ export async function LobsterAIAuthPlugin({ client, magpie } = {}) {
           baseURL: PROXY_BASE,
           apiKey: "lobsterai",
           async fetch(input, init = {}) {
-            return authorizedFetch(input, init, ctx);
+            const currentAuth = (await readAuth(getAuth)) ?? auth;
+            const restricted = activeRestriction(currentAuth);
+            if (restricted) return restrictedResponse(restricted);
+            const response = await authorizedFetch(input, init, {
+              ...ctx,
+              getAuth: getAuth ?? (async () => currentAuth),
+            });
+            if (response.status === 403) {
+              try {
+                const body = parseJson(await response.clone().text());
+                const hit = accountRestrictionFromResponse(response.status, body);
+                if (hit) rememberRestriction(currentAuth, hit);
+              } catch {
+                // Keep the upstream response unchanged when the body is not JSON.
+              }
+            }
+            return response;
           },
         };
       },
 
       async refresh(auth) {
         if (auth?.type !== "oauth" || !auth.refresh) return undefined;
+        if (activeRestriction(auth)) return undefined;
         const next = await refreshAuth(auth, { client, fetchImpl: fetch });
         return {
           access: next.access,
@@ -394,6 +433,10 @@ export async function LobsterAIAuthPlugin({ client, magpie } = {}) {
         const auth = await readAuth(getAuth);
         if (!auth?.access && !auth?.refresh) {
           return { outcome: "failed", message: "LobsterAI 未登录", signIn: "expired" };
+        }
+        const restricted = activeRestriction(auth);
+        if (restricted) {
+          return { outcome: "failed", message: accountRestrictionReason(restricted) };
         }
         const key = createHash("sha256")
           .update(String(auth.refresh || auth.access || auth.uid || ""))
@@ -425,6 +468,14 @@ export async function LobsterAIAuthPlugin({ client, magpie } = {}) {
         if (!auth?.access && !auth?.refresh) {
           return { error: "LobsterAI 未登录", windows: [], signIn: "kept" };
         }
+        const restricted = activeRestriction(auth);
+        if (restricted) {
+          return {
+            error: accountRestrictionReason(restricted),
+            windows: [],
+            signIn: "kept",
+          };
+        }
         try {
           const response = await authorizedFetch(
             `${SERVER_BASE}${QUOTA_PATH}`,
@@ -435,6 +486,15 @@ export async function LobsterAIAuthPlugin({ client, magpie } = {}) {
           const renewed = Boolean(latest?.access && latest.access !== auth.access);
           const body = await responseJson(response);
           const kept = response.headers.get("X-Magpie-Sign-In") === "kept";
+          const restriction = accountRestrictionFromResponse(response.status, body);
+          if (restriction) {
+            rememberRestriction(latest ?? auth, restriction);
+            return {
+              error: accountRestrictionReason(restriction),
+              windows: [],
+              signIn: "kept",
+            };
+          }
           const profile = await readCreditProfile(
             { getAuth, client, fetchImpl: fetch },
             latest ?? auth,

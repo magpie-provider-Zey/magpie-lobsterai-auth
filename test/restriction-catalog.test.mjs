@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { LobsterAIAuthPlugin } from "../index.mjs";
 import { infoFromServerModel, magpieModel, staticConfigModels } from "../lib/catalog.mjs";
@@ -11,6 +14,16 @@ import {
   rememberRestriction,
   resetRestrictions,
 } from "../lib/restriction.mjs";
+
+const restrictionTestDir = mkdtempSync(join(tmpdir(), "lobsterai-restriction-"));
+process.env.LOBSTERAI_RESTRICTION_FILE = join(restrictionTestDir, "restrictions.json");
+process.on("exit", () => {
+  try {
+    rmSync(restrictionTestDir, { recursive: true, force: true });
+  } catch {
+    // Best-effort cleanup for the temporary test state file.
+  }
+});
 
 function fakeJwt(payload) {
   const header = Buffer.from(JSON.stringify({ alg: "none", typ: "JWT" })).toString("base64url");
@@ -157,6 +170,21 @@ test("restriction cache holds for the server-stated window and expires", () => {
   resetRestrictions();
 });
 
+test("restriction parses the restore time from the message and survives memory reset via disk", () => {
+  resetRestrictions();
+  const auth = authForTest({ uid: "u-persist-test" });
+  const body = reasonBody(undefined, "2026-12-17T16:10:31.565407707Z");
+  const restriction = accountRestrictionFromResponse(403, body);
+  assert.equal(restriction.restrictedUntil, Date.parse("2026-12-18T11:30:49Z"));
+  const startedAt = Date.parse("2026-12-17T16:10:32.000Z");
+  rememberRestriction(auth, restriction, startedAt);
+  resetRestrictions({ clearFile: false });
+  const loaded = activeRestriction(auth, startedAt + 1000);
+  assert.equal(loaded?.code, 40302);
+  assert.equal(loaded?.restrictedUntil, restriction.restrictedUntil);
+  resetRestrictions();
+});
+
 test("provider.models turns a 40302 restriction into a clear magpie fallback reason and backs off", async () => {
   resetRestrictions();
   const originalFetch = globalThis.fetch;
@@ -201,6 +229,70 @@ test("provider.models turns a 40302 restriction into a clear magpie fallback rea
     assert.equal(calls.length, 1, "restricted account must not be asked again during the cooldown");
     assert.equal(second[Symbol.for("magpie.fellBack")], true);
     assert.equal(second[Symbol.for("magpie.fellBackWhy")], why);
+
+    resetRestrictions({ clearFile: false });
+    const afterRestart = await plugin.provider.models(provider, { auth });
+    assert.equal(calls.length, 1, "disk-persisted restriction must survive a process/plugin reload");
+    assert.equal(afterRestart[Symbol.for("magpie.fellBack")], true);
+  } finally {
+    globalThis.fetch = originalFetch;
+    resetRestrictions();
+  }
+});
+
+test("a 40302 checkin response persists and blocks every account hook from networking", async () => {
+  resetRestrictions();
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  const now = Date.now();
+  const body = reasonBody(
+    new Date(now + 60 * 60 * 1000).toISOString(),
+    new Date(now).toISOString(),
+  );
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    return new Response(JSON.stringify(body), {
+      status: 403,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    const plugin = await LobsterAIAuthPlugin({ client: null });
+    const auth = authForTest({ uid: "u-hooks-restricted" });
+    const getAuth = async () => auth;
+
+    const firstCheckin = await plugin.auth.checkin(getAuth);
+    assert.equal(calls.length, 1);
+    assert.equal(firstCheckin.outcome, "failed");
+    assert.match(firstCheckin.message, /业务码 40302/);
+    assert.ok(activeRestriction(auth), "checkin 40302 must persist the account restriction");
+
+    const secondCheckin = await plugin.auth.checkin(getAuth);
+    assert.equal(calls.length, 1, "restricted checkin must not call upstream again");
+    assert.equal(secondCheckin.outcome, "failed");
+
+    const usage = await plugin.auth.usage(getAuth);
+    assert.equal(calls.length, 1, "restricted usage must not call quota/profile endpoints");
+    assert.match(usage.error, /业务码 40302/);
+    assert.deepEqual(usage.windows, []);
+
+    const loader = await plugin.auth.loader(getAuth);
+    const blocked = await loader.fetch(
+      "https://lobsterai-server.youdao.com/api/proxy/v1/chat/completions",
+      { method: "POST", body: "{}" },
+    );
+    assert.equal(calls.length, 1, "restricted loader must not send chat upstream");
+    assert.equal(blocked.status, 403);
+    const payload = await blocked.json();
+    assert.equal(payload.error.code, "account_restricted");
+
+    assert.equal(await plugin.auth.refresh(auth), undefined, "restricted refresh must not hit token endpoints");
+    assert.equal(calls.length, 1);
+
+    const provider = { models: staticConfigModels() };
+    const fallback = await plugin.provider.models(provider, { auth });
+    assert.equal(calls.length, 1, "restricted provider.models must stay local");
+    assert.equal(fallback[Symbol.for("magpie.fellBack")], true);
   } finally {
     globalThis.fetch = originalFetch;
     resetRestrictions();

@@ -74,7 +74,7 @@
 - 聊天请求补充 `traceparent`、`x-lobster-turn-id`、`x-lobster-user-message`（首条用户消息前 200 字符 URL 编码），以及 `accept-language`、`sec-fetch-*`、`priority` 头；只保留官方客户端行为，不注入 magpie 标记。
 - JSON 请求缺少 `Content-Type` 时补 `application/json`。
 - 401 时自动刷新一次并重试原请求；重试仍失败返回 `X-Magpie-Sign-In: kept`，不直接判定账号失效。
-- 模型目录返回 HTTP 403 且业务码 `40302` / `data.accountAccess.state=TEMP_RESTRICTED` 时，不当作登录过期：保留兜底目录，把服务端原文与业务码作为 magpie 的 `fellBackWhy` 显示，并在 `restrictedUntil` 之前不重复请求该账号。
+- 模型目录或签到等接口返回 HTTP 403 且业务码 `40302` / `data.accountAccess.state=TEMP_RESTRICTED` 时，不当作登录过期：保留兜底目录，把服务端原文与业务码作为 magpie 的 `fellBackWhy` 显示；按服务端 `restrictedUntil`（缺字段时从原文恢复时间解析）做账号级持久化退避，状态以账号哈希写入本地文件，跨进程/重启/插件重载共享；退避期间 `provider.models`、`usage`、`checkin`、`loader` 聊天与 `auth.refresh` 全部本地拒绝，不再请求该账号。
 - 模型请求错误响应不修改正文与状态码，只保留 `retry-after` / `retry-after-ms`。
 
 ## 额度与每日签到
@@ -125,7 +125,7 @@ npm run check     # 所有源码语法检查
 
 - 浏览器/粘贴登录、Token 验证失败时返回原始错误信息，不吞掉业务码。
 - 模型目录请求失败时使用缓存或静态表；目录与回显逻辑不修改真实换模型。
-- 账号被服务端临时限制（`40302`）时模型目录只能退回静态表，插件不绕过限制；恢复时间以服务端 `restrictedUntil` 为准。
+- 账号被服务端临时限制（`40302`）时，模型目录退回静态表，且所有账号钩子在恢复时间前不再发请求；插件不绕过限制；恢复时间以服务端 `restrictedUntil` 或原文恢复时间为准。持久化文件默认在 `~/.cache/magpie/lobsterai-restrictions.json`，可用 `LOBSTERAI_RESTRICTION_FILE` 覆盖；无恢复时间时保守锁定 24 小时。
 - 签到、额度接口的 HTTP 403 不再误判为登录过期；只有明确登录错误才让 magpie 标记账号失效。
 - 静态上下文的 `MiniMax-M4` 目前取官方公开目录默认 400K；其鉴权目录 `contextWindowOptions` 因账号受限未实测，解限后由 `/api/models/available` 自动覆盖。
 - 受限于 LobsterAI 服务端协议：没有公开的模型指纹接口，`deepseek-flash` 的 1214 结论来自本地模型实验室行为指纹与历史实测，不是官方声明。
