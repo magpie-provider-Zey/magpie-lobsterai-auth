@@ -1,15 +1,32 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { LobsterAIAuthPlugin } from "../index.mjs";
 import { claimDailyCheckIn } from "../lib/checkin.mjs";
 import { infoFromServerModel, magpieModel, staticConfigModels } from "../lib/catalog.mjs";
 import { adaptRequestBody, authorizedFetch } from "../lib/request.mjs";
+import { resetRestrictions } from "../lib/restriction.mjs";
 import {
   apiModelIdOf,
   equivalentEchoModelSet,
   publicModelIdOf,
 } from "../lib/model-ids.mjs";
+
+const testStateDir = mkdtempSync(join(tmpdir(), "lobsterai-model-echo-"));
+process.env.LOBSTERAI_RESTRICTION_FILE = join(testStateDir, "restrictions.json");
+process.env.LOBSTERAI_REQUEST_MIN_INTERVAL_MS = "0";
+process.env.LOBSTERAI_REQUEST_MAX_INTERVAL_MS = "0";
+process.env.LOBSTERAI_AUDIT_FILE = join(testStateDir, "audit.log");
+process.on("exit", () => {
+  try {
+    rmSync(testStateDir, { recursive: true, force: true });
+  } catch {
+    // Best-effort cleanup for temporary test files.
+  }
+});
 
 function fakeJwt(payload) {
   const header = Buffer.from(JSON.stringify({ alg: "none", typ: "JWT" })).toString("base64url");
@@ -212,24 +229,24 @@ test("config migrates old raw model keys and names to public ids", async () => {
 });
 
 test("checkin 403 is a normal failure, not an expired login; 51102 is expired", async () => {
-  const auth = authForTest();
-  const ctx = (responses) => ({
-    getAuth: async () => auth,
+  const ctx = (uid, responses) => ({
+    getAuth: async () => authForTest({ uid }),
     client: null,
     fetchImpl: async () => responses.shift(),
   });
   await assert.rejects(
-    claimDailyCheckIn(ctx([jsonResponse({ code: 999, message: "forbidden" }, 403)])),
+    claimDailyCheckIn(ctx("u-checkin-403", [jsonResponse({ code: 999, message: "forbidden" }, 403)])),
     (error) => error.signIn === undefined && error.status === 403,
   );
   await assert.rejects(
-    claimDailyCheckIn(ctx([jsonResponse({ code: 51102, message: "login required" }, 200)])),
+    claimDailyCheckIn(ctx("u-checkin-51102", [jsonResponse({ code: 51102, message: "login required" }, 200)])),
     (error) => error.signIn === "expired",
   );
+  resetRestrictions();
 });
 
 test("checkin revision mismatch retry handles already-claimed on the second submit", async () => {
-  const auth = authForTest();
+  const auth = authForTest({ uid: "u-checkin-revision" });
   const slot = {
     code: 0,
     data: {

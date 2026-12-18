@@ -17,6 +17,9 @@ import {
 
 const restrictionTestDir = mkdtempSync(join(tmpdir(), "lobsterai-restriction-"));
 process.env.LOBSTERAI_RESTRICTION_FILE = join(restrictionTestDir, "restrictions.json");
+process.env.LOBSTERAI_REQUEST_MIN_INTERVAL_MS = "0";
+process.env.LOBSTERAI_REQUEST_MAX_INTERVAL_MS = "0";
+process.env.LOBSTERAI_AUDIT_FILE = join(restrictionTestDir, "audit.log");
 process.on("exit", () => {
   try {
     rmSync(restrictionTestDir, { recursive: true, force: true });
@@ -142,7 +145,7 @@ test("server model context options pick the authorized ceiling and tags follow t
   assert.equal("tag" in normalized, false);
 });
 
-test("account restriction payload is parsed from 40302 and non-restriction 403 is ignored", () => {
+test("account restriction payload is parsed from 40302 on 403, 402 or 200; ordinary 403 is ignored", () => {
   const body = reasonBody("2026-12-18T11:30:49.513Z", "2026-12-17T16:10:31.565407707Z");
   const parsed = accountRestrictionFromResponse(403, body);
   assert.equal(parsed.code, 40302);
@@ -153,8 +156,10 @@ test("account restriction payload is parsed from 40302 and non-restriction 403 i
   assert.match(accountRestrictionReason(parsed), /40302/);
   assert.match(accountRestrictionReason(parsed), /19:30:49/);
 
+  assert.equal(accountRestrictionFromResponse(402, body)?.code, 40302);
+  assert.equal(accountRestrictionFromResponse(200, body)?.code, 40302);
   assert.equal(accountRestrictionFromResponse(403, { code: 999, message: "forbidden" }), null);
-  assert.equal(accountRestrictionFromResponse(200, body), null);
+  assert.equal(accountRestrictionFromResponse(200, { code: 0, message: "ok" }), null);
   assert.equal(accountRestrictionFromResponse(401, { code: 40100 }), null);
 });
 

@@ -1,5 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const compatStateDir = mkdtempSync(join(tmpdir(), "lobsterai-compat-"));
+process.env.LOBSTERAI_RESTRICTION_FILE = join(compatStateDir, "restrictions.json");
+process.env.LOBSTERAI_AUDIT_FILE = join(compatStateDir, "audit.log");
+process.env.LOBSTERAI_REQUEST_MIN_INTERVAL_MS = "0";
+process.env.LOBSTERAI_REQUEST_MAX_INTERVAL_MS = "0";
+process.on("exit", () => {
+  try {
+    rmSync(compatStateDir, { recursive: true, force: true });
+  } catch {
+    // Best-effort cleanup for temporary test files.
+  }
+});
 
 import {
   CLIENT_CAPABILITIES,
@@ -66,9 +82,9 @@ function testAuth(extra = {}) {
   };
 }
 
-test("constants match the public LobsterAI 2026.12.11 desktop client", () => {
+test("constants match the public LobsterAI 2026.12.17 desktop client", () => {
   assert.equal(KEYFROM, "official");
-  assert.equal(CLIENT_VERSION, "2026.12.11");
+  assert.equal(CLIENT_VERSION, "2026.12.17");
   assert.equal(
     CLIENT_CAPABILITIES,
     [
@@ -79,9 +95,9 @@ test("constants match the public LobsterAI 2026.12.11 desktop client", () => {
       "context-window-selection-v1",
     ].join(","),
   );
-  assert.match(WINDOWS_CLIENT_USER_AGENT, /LobsterAI\/2026\.12\.11/);
+  assert.match(WINDOWS_CLIENT_USER_AGENT, /LobsterAI\/2026\.12\.17/);
   assert.match(WINDOWS_CLIENT_USER_AGENT, /Chrome\/150\.0\.7871\.250/);
-  assert.match(WINDOWS_CLIENT_USER_AGENT, /Electron\/43\.5\.0/);
+  assert.match(WINDOWS_CLIENT_USER_AGENT, /Electron\/43\.9\.2/);
   assert.doesNotMatch(WINDOWS_CLIENT_USER_AGENT, /2026\.11\.16/);
   assert.equal(clientUserAgent("win32"), WINDOWS_CLIENT_USER_AGENT);
   assert.equal(clientUserAgent("darwin"), MAC_CLIENT_USER_AGENT);
@@ -103,7 +119,7 @@ test("attribution payload mirrors official buildKeyfromPayload field order", () 
   assert.equal(attribution.latestKeyfrom, "official");
   assert.match(attribution.uuid, UUID_RE);
   assert.equal(attribution.userId, "u-123");
-  assert.equal(attribution.version, "2026.12.11");
+  assert.equal(attribution.version, "2026.12.17");
   assert.equal(Object.hasOwn(attribution, "keyfrom"), false);
   assert.doesNotMatch(JSON.stringify(attribution), /magpie/i);
 });
@@ -117,7 +133,7 @@ test("attribution omits userId when unknown but keeps uuid and version", () => {
     "version",
   ]);
   assert.match(attribution.uuid, UUID_RE);
-  assert.equal(attribution.version, "2026.12.11");
+  assert.equal(attribution.version, "2026.12.17");
 });
 
 test("appendAttributionQuery sets official params and never keyfrom=magpie", () => {
@@ -130,7 +146,7 @@ test("appendAttributionQuery sets official params and never keyfrom=magpie", () 
   assert.equal(parsed.searchParams.get("latestKeyfrom"), "official");
   assert.match(parsed.searchParams.get("uuid"), UUID_RE);
   assert.equal(parsed.searchParams.get("userId"), "u-1");
-  assert.equal(parsed.searchParams.get("version"), "2026.12.11");
+  assert.equal(parsed.searchParams.get("version"), "2026.12.17");
   assert.equal(parsed.searchParams.has("keyfrom"), false);
   assert.doesNotMatch(url, /magpie/i);
 });
@@ -151,7 +167,7 @@ test("requestHeaders carries the official UA and capability headers by default",
   assert.equal(headers.get("x-api-key"), null);
   assert.equal(headers.get("user-agent"), clientUserAgent());
   assert.equal(headers.get("x-lobsterai-client-capabilities"), CLIENT_CAPABILITIES);
-  assert.equal(headers.get("x-lobsterai-client-version"), "2026.12.11");
+  assert.equal(headers.get("x-lobsterai-client-version"), "2026.12.17");
   assert.equal(headers.get("accept"), null);
 });
 
@@ -197,7 +213,7 @@ test("index withQuery uses attribution params and never the old keyfrom marker",
   assert.equal(parsed.searchParams.get("firstKeyfrom"), "official");
   assert.equal(parsed.searchParams.get("latestKeyfrom"), "official");
   assert.equal(parsed.searchParams.get("userId"), "u-2");
-  assert.equal(parsed.searchParams.get("version"), "2026.12.11");
+  assert.equal(parsed.searchParams.get("version"), "2026.12.17");
   assert.equal(parsed.searchParams.has("keyfrom"), false);
   assert.doesNotMatch(url, /magpie/i);
 });
@@ -234,8 +250,8 @@ test("authorizedFetch chat request mirrors desktop proxy headers and trace conte
   assert.equal(headers.get("x-lobster-session-id"), "sess:1");
   assert.equal(headers.get("accept"), "text/event-stream");
   assert.equal(headers.get("x-lobsterai-client-capabilities"), CLIENT_CAPABILITIES);
-  assert.equal(headers.get("x-lobsterai-client-version"), "2026.12.11");
-  assert.match(headers.get("user-agent"), /LobsterAI\/2026\.12\.11 Chrome\/150\.0\.7871\.250 Electron\/43\.5\.0/);
+  assert.equal(headers.get("x-lobsterai-client-version"), "2026.12.17");
+  assert.match(headers.get("user-agent"), /LobsterAI\/2026\.12\.17 Chrome\/150\.0\.7871\.250 Electron\/43\.9\.2/);
   const traceparent = headers.get("traceparent");
   assert.match(traceparent, /^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);
   assert.equal(headers.get("x-lobster-turn-id"), traceparent.split("-")[1]);
@@ -287,11 +303,11 @@ test("authorizedFetch models request combines attribution query with capability 
   assert.equal(parsed.searchParams.get("latestKeyfrom"), "official");
   assert.match(parsed.searchParams.get("uuid"), UUID_RE);
   assert.equal(parsed.searchParams.get("userId"), "u-test");
-  assert.equal(parsed.searchParams.get("version"), "2026.12.11");
+  assert.equal(parsed.searchParams.get("version"), "2026.12.17");
   assert.equal(parsed.searchParams.has("keyfrom"), false);
   assert.equal(headers.get("accept"), "application/json");
   assert.equal(headers.get("x-lobsterai-client-capabilities"), CLIENT_CAPABILITIES);
-  assert.equal(headers.get("x-lobsterai-client-version"), "2026.12.11");
+  assert.equal(headers.get("x-lobsterai-client-version"), "2026.12.17");
   assert.doesNotMatch(sentUrl, /magpie/i);
 });
 
@@ -359,7 +375,7 @@ test("claimDailyCheckIn mirrors desktop activity API without keyfrom", async () 
     [...slotUrl.searchParams.entries()],
     [
       ["placement", "desktop_sidebar"],
-      ["clientVersion", "2026.12.11"],
+      ["clientVersion", "2026.12.17"],
       ["containerApiVersion", "2"],
       ["platform", process.platform],
     ],
@@ -418,7 +434,7 @@ test("exchangeCode sends official attribution body and desktop headers", async (
   const { url, headers, init } = calls[0];
   assert.equal(url, "https://lobsterai-server.youdao.com/api/auth/exchange");
   assert.equal(headers.get("content-type"), "application/json");
-  assert.match(headers.get("user-agent"), /LobsterAI\/2026\.12\.11/);
+  assert.match(headers.get("user-agent"), /LobsterAI\/2026\.12\.17/);
   assert.equal(headers.get("accept"), null);
   const body = JSON.parse(init.body);
   assert.deepEqual(Object.keys(body), [
@@ -432,7 +448,7 @@ test("exchangeCode sends official attribution body and desktop headers", async (
   assert.equal(body.firstKeyfrom, "official");
   assert.equal(body.latestKeyfrom, "official");
   assert.match(body.uuid, UUID_RE);
-  assert.equal(body.version, "2026.12.11");
+  assert.equal(body.version, "2026.12.17");
   assert.equal(Object.hasOwn(body, "keyfrom"), false);
   assert.doesNotMatch(init.body, /magpie/i);
 });
@@ -450,7 +466,7 @@ test("refreshTokens sends attribution with userId and enterprise headers", async
   const { url, headers, init } = calls[0];
   assert.equal(url, "https://lobsterai-server.youdao.com/api/auth/refresh");
   assert.equal(headers.get("content-type"), "application/json");
-  assert.match(headers.get("user-agent"), /LobsterAI\/2026\.12\.11/);
+  assert.match(headers.get("user-agent"), /LobsterAI\/2026\.12\.17/);
   assert.equal(headers.get("x-lobsterai-account-mode"), "enterprise");
   assert.equal(headers.get("x-lobsterai-enterprise-id"), "1001");
   assert.equal(headers.get("authorization"), null);
@@ -468,7 +484,7 @@ test("refreshTokens sends attribution with userId and enterprise headers", async
   assert.equal(body.latestKeyfrom, "official");
   assert.match(body.uuid, UUID_RE);
   assert.equal(body.userId, "u-test");
-  assert.equal(body.version, "2026.12.11");
+  assert.equal(body.version, "2026.12.17");
   assert.equal(Object.hasOwn(body, "keyfrom"), false);
   assert.doesNotMatch(init.body, /magpie/i);
 });
@@ -503,4 +519,53 @@ test("adaptRequestBody keeps valid JSON and protocol fields while normalizing te
   assert.equal(parsed.lobsterai_options?.version, 1);
   assert.equal(typeof parsed.lobsterai_options?.thinking?.level, "string");
   assert.doesNotMatch(output, /magpie/i);
+});
+
+test("hide option also removes Claude Code, Claude Agent SDK and Codex identities from harness-written text", () => {
+  const input = JSON.stringify({
+    model: "deepseek-flash",
+    messages: [
+      {
+        role: "system",
+        content:
+          "You are Claude Code, Anthropic's official CLI for Claude.\n" +
+          "You are a Claude agent, built on Anthropic's Claude Agent SDK.\n" +
+          "Claude Code helps with Claude Desktop and Anthropic APIs.\n" +
+          "You are Codex, based on GPT-5. The Codex CLI is an open source project led by OpenAI.\n" +
+          "You are an AI agent powered by DeepSeek Harness.",
+      },
+      { role: "developer", content: "You are Claude Code." },
+      { role: "user", content: "Ask Claude about Codex and Anthropic please." },
+      { role: "tool", content: "Claude Code output kept as is." },
+    ],
+    tools: [{ name: "t", description: "A Claude Code tool for Codex and Anthropic and OpenAI." }],
+  });
+  const output = adaptRequestBody(input, "deepseek-flash", true);
+  const parsed = JSON.parse(output);
+  const system = parsed.messages[0].content;
+  assert.doesNotMatch(system, /Claude|Anthropic|Codex|OpenAI|DeepSeek Harness|DSH/);
+  assert.doesNotMatch(system, /official CLI/);
+  assert.doesNotMatch(parsed.messages[1].content, /Claude Code/);
+  assert.equal(parsed.messages[2].content, "Ask Claude about Codex and Anthropic please.");
+  assert.equal(parsed.messages[3].content, "Claude Code output kept as is.");
+  assert.doesNotMatch(parsed.tools[0].description, /Claude|Codex|Anthropic|OpenAI/);
+});
+
+test("turning the hide option off keeps third-party and DeepSeek Harness names, only reworded flagged lines", () => {
+  const input = JSON.stringify({
+    model: "deepseek-flash",
+    messages: [
+      {
+        role: "system",
+        content:
+          "You are Claude Code, Anthropic's official CLI for Claude.\n" +
+          "You are an AI agent powered by DeepSeek Harness.",
+      },
+      { role: "user", content: "Claude Code and Codex" },
+    ],
+  });
+  const parsed = JSON.parse(adaptRequestBody(input, "deepseek-flash", false));
+  assert.match(parsed.messages[0].content, /You are Claude Code, Anthropic's CLI for Claude\./);
+  assert.match(parsed.messages[0].content, /DeepSeek Harness/);
+  assert.equal(parsed.messages[1].content, "Claude Code and Codex");
 });

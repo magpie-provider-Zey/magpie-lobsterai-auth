@@ -6,7 +6,7 @@
 
 ### 用 LobsterAI 账号在 magpie 里使用套餐模型：浏览器登录、动态模型目录、思考档位、自动续期、真实积分额度与每日签到。
 
-[![version](https://img.shields.io/badge/version-0.5.1-111111)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.7.1-111111)](CHANGELOG.md)
 [![models](https://img.shields.io/badge/models-23%20fallback-6ea8fe)](#模型目录)
 [![license](https://img.shields.io/badge/license-MIT-111111)](LICENSE)
 
@@ -67,7 +67,11 @@
 ## 请求链路与客户端协议
 
 - 基础地址：`https://lobsterai-server.youdao.com`；模型代理：`/api/proxy/v1`。
-- 客户端版本与 UA 按 2026.12.11 公开桌面版：`LobsterAI/2026.12.11`、Chromium `150.0.7871.250`、Electron `43.5.0`；按平台选择 Windows / macOS / Linux UA。
+- 客户端版本与 UA 按 2026.12.17 公开桌面版：`LobsterAI/2026.12.17`、Electron `43.9.2`；Chrome 版本沿用 12.11 的 `150.0.7871.250`（未能独立核对）；按平台选择 Windows / macOS / Linux UA。
+- 账号级请求闸门：默认同一账号同一时刻只发 1 个上游请求，相邻请求起始间隔 250–500 毫秒随机抖动；SSE 流从请求到正文结束/取消都占用槽位。插件选项 `allow_parallel` 打开后每账号最多 2 个请求同时在途，仍保留间隔；同时声明给宿主的 `maxConcurrency` 为 2。
+- 统一冷却：`40302` 账号限制（402 / 403 / 200 响应均可识别）按服务端恢复时间冷却，且不被更短冷却覆盖；`429` 按 `Retry-After` 或 60 秒冷却，`402` 冷却 60 秒，普通 `403` 按 `Retry-After` 或 5 分钟冷却；冷却期间该账号所有钩子本地拒绝。
+- 额度与模型目录按账号缓存并合并并发请求（额度 30 秒、目录 60 秒）；额度读取在套餐接口失败后不再请求积分明细。
+- 安装副本写脱敏请求审计 `~/.cache/magpie/lobsterai-audit.log`（时间、方法、路径、状态码、耗时、截断错误；不含查询串、token、用户 ID 或正文；`LOBSTERAI_AUDIT_FILE` 可覆盖，512 KB 轮转）。
 - 归因参数和登录/刷新请求体使用官方字段：`firstKeyfrom`、`latestKeyfrom`、`uuid`、`userId`、`version`；不发送 `keyfrom=magpie`。
 - 能力头 `X-LobsterAI-Client-Capabilities` 与版本头只发给 `/api/models/available`、`/api/model-presets/*`、`/api/proxy/*`；额度、资料和活动接口不带。
 - 模型目录使用归因 query；`/api/user/quota` 不带归因；`/api/user/profile-summary` 带归因 query。
@@ -82,6 +86,7 @@
 ### 额度
 
 - 套餐额度读取 `GET /api/user/quota`；活动赠送积分读取 `GET /api/user/profile-summary` 的 `creditItems`，两者在 `normalizeQuota` 中合并成账号卡片和 `magpie quota` 的额度窗口。
+- 多条不同到期日的赠送积分合并为 4 行原生窗口：积分余额（含最早到期提示）、套餐额度进度条（过期标「已过期」）、奖励明细摘要（笔数·合计·最近到期）、最近到期（最近 3 个到期日按日合并）；不新增自定义页面或面板。
 - 余额、总量、套餐等级分别显示；读取失败时返回已有窗口或明确错误，不把失败伪装成 0。
 - 只把 `401` 或明确过期业务码当作登录失效；普通 `403` 不标记 `signIn: expired`。
 
@@ -89,7 +94,7 @@
 
 `auth.checkin` 复刻桌面端活动接口：
 
-1. `GET /api/client-activities/slot?placement=desktop_sidebar&clientVersion=2026.12.11&containerApiVersion=2&platform=...`
+1. `GET /api/client-activities/slot?placement=desktop_sidebar&clientVersion=2026.12.17&containerApiVersion=2&platform=...`
 2. 读取 `GET /api/client-activities/<activityCode>/context?configRevision=N`
 3. `POST /api/client-activities/<activityCode>/actions/check_in`，请求体带 `configRevision`、`idempotencyKey: daily-check-in-<uuid>`、空 `payload`。
 
@@ -111,13 +116,14 @@ magpie plugin add github:magpie-provider-Zey/magpie-lobsterai-auth
 本地开发与检查：
 
 ```bash
-npm test          # 33 项测试
+npm test          # 52 项测试
 npm run check     # 所有源码语法检查
 ```
 
 插件选项：
 
-- `hide_dsh`（默认开）：从系统指令和工具描述中隐去 DeepSeek Harness 名称。该选项不改变账号风控判断，也不能保证避免受限。
+- `hide_dsh`（默认开）：从系统指令、开发者消息和工具描述中隐去 DeepSeek Harness / DSH，以及 Claude Code、Claude Agent SDK、Claude、Anthropic、Codex、OpenAI 等第三方客户端与厂商标识；用户消息和工具结果保持原样。该选项不改变账号风控判断，也不能保证避免受限。
+- `allow_parallel`（默认关）：关闭时同一账号同一时刻只发 1 个请求；打开时最多 2 个请求同时在途。两种模式都保留 250–500 毫秒的请求起始间隔，仍属保守设置；账号刚解除限制时先用默认设置验证。
 - 不修改 Desktop 的 `inferenceModels` / `labelOverride`；凭据由 magpie 管理。
 - 旧版 `lobsterai/deepseek-flash` 的 `modelNames` / `hiddenModels` 配置会迁移到 `lobsterai/deepseek-v4.1-flash-1214`。
 
@@ -133,6 +139,9 @@ npm run check     # 所有源码语法检查
 
 ## 验证记录与来源
 
+- 2026-12-18（晚三）：0.7.1 身份隐去扩展。`node --test` 52/52 通过；`npm run check` 通过；新增用例覆盖隐藏 DeepSeek Harness、Claude Code / Claude Agent SDK / Anthropic、Codex / OpenAI 于系统指令、开发者消息和工具描述，用户消息与工具结果不变，关闭开关只保留原有整句改写。
+- 2026-12-18（晚二）：0.7.0 加固。`node --test` 50/50 通过；`npm run check` 通过；覆盖默认串行与并发 2、请求间隔、SSE 占槽、非流式响应释放槽位、402/403/429/40302 冷却且不降级、额度失败不请求明细、额度/目录缓存去重、审计脱敏、插件选项与 `maxConcurrency=2`。重启 magpie 后真实宿主加载核对：`/api/providers` 返回 `pluginConcurrency=2`，插件选项含 `hide_dsh` 与 `allow_parallel`（中文标签「允许并发请求」，置顶）；19:30:55 恢复后调用宿主登录态额度接口一次，产生 3 条脱敏审计（quota 200、profile-summary 200、models/available 200），第二轮调用未增加额度请求（命中缓存）。真实聊天并发行为与并发开关打开态未在真实请求下验证。
+- 2026-12-18（晚）：`node --test` 41/41 通过；`npm run check` 通过；安装副本已同步且 `/api/plugin-panels`、`/api/plugin-pages` 不再列出 LobsterAI 自定义页面或面板。额度合并只由宿主原生卡片渲染；受限账号（40302）下成功态未在 GUI 实拍，合并结果用缓存数据与单测核对。
 - 2026-12-18：`node --test` 33/33 通过；`npm run check` 通过。新增：403/40302 账号限制解析与退避、模型上下文与 <1M `tag` 校验、配置迁移刷新旧 `limit`/`tag`。只读探测：`/api/models/available` 对该账号返回 HTTP 403 `code=40302`（`TEMP_RESTRICTED`，`restrictedUntil=2026-12-18T11:30:49.513Z`），最小化 Bearer 请求结果相同；匿名请求 401 `40100`；`/api/user/quota` 与 `/api/user/profile-summary` 仍为 200 `code=0`。公开 `GET /api/models/pricing-catalog` 200 `code=0`，23 个文本模型用于核对静态上下文。
 - 2026-12-17：`node --test` 27/27 通过；`npm run check` 通过；安装目录测试同样通过。覆盖公开 id 映射、请求 raw 回写、JSON/SSE 回显、真实换模型透传、配置迁移、签到 `403` / `51102` / `51106→51104`、续期协调、上下文选项过滤与 `agenticReady`。
 - 2026-12-17 本地反指纹基线来自 LobsterAI 2026.12.11 桌面端源码核对：归因字段、客户端版本/UA、能力头范围、签到幂等键。

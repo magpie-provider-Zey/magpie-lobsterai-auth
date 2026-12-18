@@ -4,12 +4,14 @@ import {
   LOGIN_TIMEOUT_MS,
   MAX_CONCURRENCY,
   MAX_SESSION_HEADER_LENGTH,
+  MODELS_CACHE_TTL_MS,
   NPM,
   PROXY_BASE,
   PROVIDER,
   PROVIDER_NAME,
   REFRESH_LEAD_MS,
   SERVER_BASE,
+  USAGE_CACHE_TTL_MS,
 } from "./lib/constants.mjs";
 import { appendAttributionQuery, buildAttribution } from "./lib/attribution.mjs";
 import {
@@ -33,12 +35,13 @@ import { ICON_DATA_URI } from "./lib/icon.mjs";
 import { publicModelIdOf } from "./lib/model-ids.mjs";
 import { authorizedFetch, refreshAuth, requestHeaders } from "./lib/request.mjs";
 import {
-  accountRestrictionFromResponse,
+  accountCooldownFromResponse,
   accountRestrictionReason,
   activeRestriction,
   clearRestriction,
   rememberRestriction,
 } from "./lib/restriction.mjs";
+import { concurrencyFor, gateKey, resetGate } from "./lib/gate.mjs";
 import { claimDailyCheckIn } from "./lib/checkin.mjs";
 import { isExpiredCode, normalizeQuota } from "./lib/usage.mjs";
 import { firstString, parseJson } from "./lib/util.mjs";
@@ -47,6 +50,29 @@ const MODELS_PATH = "/api/models/available";
 const QUOTA_PATH = "/api/user/quota";
 const PROFILE_PATH = "/api/user/profile-summary";
 const VIRTUAL_MODELS = new Set(["yd-fast", "yd-ultra"]);
+
+const usageCache = new Map();
+const usageInFlight = new Map();
+const modelsCache = new Map();
+const modelsInFlight = new Map();
+
+function cloneValue(value) {
+  try {
+    return structuredClone(value);
+  } catch {
+    return value;
+  }
+}
+
+function buildModelsFrom(accessible, have) {
+  const out = {};
+  for (const raw of accessible) {
+    const info = infoFromServerModel(raw);
+    if (!info) continue;
+    out[info.id] = magpieModel(info, have[info.id] ?? have[info.apiId]);
+  }
+  return Object.keys(out).length > 0 ? out : have;
+}
 
 // Same attribution query as the desktop client's appendKeyfromQuery():
 // firstKeyfrom, latestKeyfrom, uuid, userId?, version.
@@ -74,6 +100,11 @@ async function readCreditProfile(ctx, auth) {
       ctx,
     );
     const body = await responseJson(response);
+    const cooldown = accountCooldownFromResponse(response.status, body, response.headers);
+    if (cooldown) {
+      if (auth) rememberRestriction(auth, cooldown);
+      return null;
+    }
     if (!response.ok || !body || body.code !== 0 || !body.data) return null;
     return body.data;
   } catch {
@@ -162,6 +193,8 @@ async function validatePastedTokens(access, refresh) {
   let nextAccess = access;
   let nextRefresh = refresh;
   let tokenAccount = accountFromAccess(nextAccess, {});
+  const existing = activeRestriction(tokenAccount);
+  if (existing) throw new Error(accountRestrictionReason(existing));
   let modelResponse = await fetch(withQuery(MODELS_PATH, tokenAccount), {
     headers: requestHeaders(nextAccess, { accept: "application/json" }, tokenAccount),
     signal: AbortSignal.timeout(30_000),
@@ -180,6 +213,15 @@ async function validatePastedTokens(access, refresh) {
     });
   }
   const body = await responseJson(modelResponse);
+  const modelCooldown = accountCooldownFromResponse(
+    modelResponse.status,
+    body,
+    modelResponse.headers,
+  );
+  if (modelCooldown) {
+    rememberRestriction(tokenAccount, modelCooldown);
+    throw new Error(accountRestrictionReason(modelCooldown));
+  }
   if (!modelResponse.ok || !body || body.code !== 0) {
     throw new Error(
       firstString(body?.message, `LobsterAI Token 验证失败（HTTP ${modelResponse.status}）`),
@@ -191,9 +233,16 @@ async function validatePastedTokens(access, refresh) {
       headers: requestHeaders(nextAccess, undefined, tokenAccount, { capabilities: false }),
       signal: AbortSignal.timeout(15_000),
     });
-    if (profileResponse.ok) {
-      const profileBody = await responseJson(profileResponse);
-      if (profileBody?.code === 0) profile = profileBody.data ?? null;
+    const profileBody = await responseJson(profileResponse);
+    const profileCooldown = accountCooldownFromResponse(
+      profileResponse.status,
+      profileBody,
+      profileResponse.headers,
+    );
+    if (profileCooldown) {
+      rememberRestriction(tokenAccount, profileCooldown);
+    } else if (profileResponse.ok && profileBody?.code === 0) {
+      profile = profileBody.data ?? null;
     }
   } catch {
     // The account can still be used without the optional profile read.
@@ -224,6 +273,8 @@ async function validatePastedTokens(access, refresh) {
 
 export async function LobsterAIAuthPlugin({ client, magpie } = {}) {
   const checkinInFlight = new Map();
+  const concurrencyLimit = () =>
+    concurrencyFor(magpie?.option?.(PROVIDER, "allow_parallel") === true);
   return {
     config: async (cfg) => {
       cfg.provider ??= {};
@@ -268,11 +319,19 @@ export async function LobsterAIAuthPlugin({ client, magpie } = {}) {
 
       options: [{
         key: "hide_dsh",
-        label: "Hide DeepSeek Harness's name",
-        description: "Remove DeepSeek Harness names from system instructions and tool descriptions. This does not prevent account restrictions.",
+        label: "Hide harness names (DeepSeek Harness, Claude Code, Codex)",
+        description: "Remove DeepSeek Harness, Claude Code / Claude Agent SDK / Anthropic and Codex / OpenAI names from system instructions, developer messages and tool descriptions. User messages and tool results are kept. This does not prevent account restrictions.",
         default: true,
-        labels: { zh: "隐去 DeepSeek Harness 的名字" },
-        descriptions: { zh: "从系统指令和工具描述中隐去 DeepSeek Harness 名称；不能保证避免账号受限。" },
+        labels: { zh: "隐去框架与客户端名称（DeepSeek Harness、Claude Code、Codex）" },
+        descriptions: { zh: "从系统指令、开发者消息和工具描述中隐去 DeepSeek Harness、Claude Code / Claude Agent SDK / Anthropic、Codex / OpenAI 名称；用户消息与工具结果保持原样。不能保证避免账号受限。" },
+      }, {
+        key: "allow_parallel",
+        label: "Allow parallel requests",
+        description: "Off (default): one request at a time per account, spaced 250-500 ms apart. On: up to 2 requests at a time per account, still spaced.",
+        default: false,
+        labels: { zh: "允许并发请求" },
+        descriptions: { zh: "关闭（默认）：同一账号同一时刻只发 1 个请求，请求之间间隔 250-500 毫秒。打开：同一账号最多 2 个请求同时在途，仍有间隔。" },
+        placement: "top",
       }],
 
       methods: [
@@ -390,7 +449,13 @@ export async function LobsterAIAuthPlugin({ client, magpie } = {}) {
       async loader(getAuth) {
         const auth = await readAuth(getAuth);
         if (!auth?.access && !auth?.refresh) return {};
-        const ctx = { getAuth, client, fetchImpl: fetch, hideDsh: () => magpie?.option?.(PROVIDER, "hide_dsh") !== false };
+        const ctx = {
+          getAuth,
+          client,
+          fetchImpl: fetch,
+          concurrencyLimit,
+          hideDsh: () => magpie?.option?.(PROVIDER, "hide_dsh") !== false,
+        };
         return {
           baseURL: PROXY_BASE,
           apiKey: "lobsterai",
@@ -402,10 +467,18 @@ export async function LobsterAIAuthPlugin({ client, magpie } = {}) {
               ...ctx,
               getAuth: getAuth ?? (async () => currentAuth),
             });
-            if (response.status === 403) {
+            if (
+              response.status === 402 ||
+              response.status === 403 ||
+              response.status === 429
+            ) {
               try {
                 const body = parseJson(await response.clone().text());
-                const hit = accountRestrictionFromResponse(response.status, body);
+                const hit = accountCooldownFromResponse(
+                  response.status,
+                  body,
+                  response.headers,
+                );
                 if (hit) rememberRestriction(currentAuth, hit);
               } catch {
                 // Keep the upstream response unchanged when the body is not JSON.
@@ -446,7 +519,7 @@ export async function LobsterAIAuthPlugin({ client, magpie } = {}) {
         if (pending) return pending;
         const task = (async () => {
           try {
-            return await claimDailyCheckIn({ getAuth, client, fetchImpl: fetch });
+            return await claimDailyCheckIn({ getAuth, client, fetchImpl: fetch, concurrencyLimit });
           } catch (error) {
             return {
               outcome: "failed",
@@ -476,53 +549,90 @@ export async function LobsterAIAuthPlugin({ client, magpie } = {}) {
             signIn: "kept",
           };
         }
-        try {
-          const response = await authorizedFetch(
-            `${SERVER_BASE}${QUOTA_PATH}`,
-            { method: "GET" },
-            { getAuth, client, fetchImpl: fetch },
-          );
-          const latest = await readAuth(getAuth);
-          const renewed = Boolean(latest?.access && latest.access !== auth.access);
-          const body = await responseJson(response);
-          const kept = response.headers.get("X-Magpie-Sign-In") === "kept";
-          const restriction = accountRestrictionFromResponse(response.status, body);
-          if (restriction) {
-            rememberRestriction(latest ?? auth, restriction);
-            return {
-              error: accountRestrictionReason(restriction),
-              windows: [],
-              signIn: "kept",
-            };
+        const cacheKey = gateKey(auth);
+        const cached = usageCache.get(cacheKey);
+        if (cached && cached.until > Date.now()) return cloneValue(cached.value);
+        if (cached) usageCache.delete(cacheKey);
+        const pending = usageInFlight.get(cacheKey);
+        if (pending) {
+          try {
+            return cloneValue(await pending);
+          } catch {
+            return { error: "LobsterAI 额度读取失败", windows: [], signIn: "kept" };
           }
-          const profile = await readCreditProfile(
-            { getAuth, client, fetchImpl: fetch },
-            latest ?? auth,
-          );
-          if (!kept && (response.status === 401 || isExpiredCode(body?.code))) {
+        }
+        const task = (async () => {
+          try {
+            const ctx = { getAuth, client, fetchImpl: fetch, concurrencyLimit };
+            const response = await authorizedFetch(
+              `${SERVER_BASE}${QUOTA_PATH}`,
+              { method: "GET" },
+              ctx,
+            );
+            const latest = await readAuth(getAuth);
+            const renewed = Boolean(latest?.access && latest.access !== auth.access);
+            const body = await responseJson(response);
+            const kept = response.headers.get("X-Magpie-Sign-In") === "kept";
+            const cooldown = accountCooldownFromResponse(
+              response.status,
+              body,
+              response.headers,
+            );
+            if (cooldown) {
+              rememberRestriction(latest ?? auth, cooldown);
+              return {
+                error: accountRestrictionReason(cooldown),
+                windows: [],
+                signIn: "kept",
+              };
+            }
+            if (!kept && (response.status === 401 || isExpiredCode(body?.code))) {
+              return {
+                error: firstString(body?.message, "LobsterAI 登录已过期，请重新登录"),
+                windows: [],
+                signIn: renewed ? "renewed" : "expired",
+              };
+            }
+            if (!response.ok || !body || body.code !== 0 || !body.data) {
+              return {
+                error: firstString(body?.message, `LobsterAI 额度读取失败（HTTP ${response.status}）`),
+                windows: [],
+                signIn: renewed ? "renewed" : "kept",
+              };
+            }
+            const profile = await readCreditProfile(ctx, latest ?? auth);
+            const afterProfile = activeRestriction(latest ?? auth);
+            if (afterProfile) {
+              return {
+                error: accountRestrictionReason(afterProfile),
+                windows: [],
+                signIn: "kept",
+              };
+            }
             return {
-              error: firstString(body?.message, "LobsterAI 登录已过期，请重新登录"),
-              windows: [],
-              signIn: renewed ? "renewed" : "expired",
-            };
-          }
-          if (!response.ok || !body || body.code !== 0 || !body.data) {
-            return {
-              error: firstString(body?.message, `LobsterAI 额度读取失败（HTTP ${response.status}）`),
-              windows: [],
+              ...normalizeQuota(body.data, latest ?? auth, profile),
               signIn: renewed ? "renewed" : "kept",
             };
+          } catch (error) {
+            return {
+              error: error instanceof Error ? error.message : String(error),
+              windows: [],
+              ...(error?.signIn === "expired" ? { signIn: "expired" } : { signIn: "kept" }),
+            };
           }
-          return {
-            ...normalizeQuota(body.data, latest ?? auth, profile),
-            signIn: renewed ? "renewed" : "kept",
-          };
-        } catch (error) {
-          return {
-            error: error instanceof Error ? error.message : String(error),
-            windows: [],
-            ...(error?.signIn === "expired" ? { signIn: "expired" } : { signIn: "kept" }),
-          };
+        })();
+        usageInFlight.set(cacheKey, task);
+        try {
+          const result = await task;
+          if (!result.error) {
+            usageCache.set(cacheKey, {
+              value: result,
+              until: Date.now() + USAGE_CACHE_TTL_MS,
+            });
+          }
+          return result;
+        } finally {
+          if (usageInFlight.get(cacheKey) === task) usageInFlight.delete(cacheKey);
         }
       },
     },
@@ -534,42 +644,69 @@ export async function LobsterAIAuthPlugin({ client, magpie } = {}) {
         if (!auth?.access && !auth?.refresh) return have;
         const restricted = activeRestriction(auth);
         if (restricted) return restrictedFallback(have, restricted);
-        try {
-          const response = await authorizedFetch(
-            withQuery(MODELS_PATH, auth),
-            { method: "GET", headers: { accept: "application/json" } },
-            { getAuth: async () => auth, client, fetchImpl: fetch },
-          );
-          const body = await responseJson(response);
-          const restriction = accountRestrictionFromResponse(response.status, body);
-          if (restriction) {
-            rememberRestriction(auth, restriction);
-            return restrictedFallback(have, restriction);
-          }
-          const kept = response.headers.get("X-Magpie-Sign-In") === "kept";
-          if (!kept && (response.status === 401 || isExpiredCode(body?.code))) {
-            throw authFailure(
-              firstString(body?.message, "LobsterAI 登录已过期，请重新登录"),
+        const cacheKey = gateKey(auth);
+        const cached = modelsCache.get(cacheKey);
+        if (cached && cached.until > Date.now()) return buildModelsFrom(cached.items, have);
+        if (cached) modelsCache.delete(cacheKey);
+        let pending = modelsInFlight.get(cacheKey);
+        if (!pending) {
+          pending = (async () => {
+            const ctx = {
+              getAuth: async () => auth,
+              client,
+              fetchImpl: fetch,
+              concurrencyLimit,
+            };
+            const response = await authorizedFetch(
+              withQuery(MODELS_PATH, auth),
+              { method: "GET", headers: { accept: "application/json" } },
+              ctx,
             );
-          }
-          if (!response.ok || !body || body.code !== 0 || !Array.isArray(body.data)) {
-            return have;
-          }
-          clearRestriction(auth);
-          const accessible = body.data.filter(
-            (model) =>
-              model?.accessible !== false &&
-              !VIRTUAL_MODELS.has(String(model?.modelId ?? model?.id ?? "")),
-          );
-          if (accessible.length === 0) return have;
-          rememberServerModels(accessible);
-          const out = {};
-          for (const raw of accessible) {
-            const info = infoFromServerModel(raw);
-            if (!info) continue;
-            out[info.id] = magpieModel(info, have[info.id] ?? have[info.apiId]);
-          }
-          return Object.keys(out).length > 0 ? out : have;
+            const body = await responseJson(response);
+            const cooldown = accountCooldownFromResponse(
+              response.status,
+              body,
+              response.headers,
+            );
+            if (cooldown) {
+              rememberRestriction(auth, cooldown);
+              return { kind: "fallback", why: accountRestrictionReason(cooldown) };
+            }
+            const kept = response.headers.get("X-Magpie-Sign-In") === "kept";
+            if (!kept && (response.status === 401 || isExpiredCode(body?.code))) {
+              throw authFailure(
+                firstString(body?.message, "LobsterAI 登录已过期，请重新登录"),
+              );
+            }
+            if (!response.ok || !body || body.code !== 0 || !Array.isArray(body.data)) {
+              return { kind: "have" };
+            }
+            clearRestriction(auth);
+            const accessible = body.data.filter(
+              (model) =>
+                model?.accessible !== false &&
+                !VIRTUAL_MODELS.has(String(model?.modelId ?? model?.id ?? "")),
+            );
+            if (accessible.length === 0) return { kind: "have" };
+            rememberServerModels(accessible);
+            return { kind: "ok", items: accessible };
+          })();
+          modelsInFlight.set(cacheKey, pending);
+          pending
+            .finally(() => {
+              if (modelsInFlight.get(cacheKey) === pending) modelsInFlight.delete(cacheKey);
+            })
+            .catch(() => {});
+        }
+        try {
+          const result = await pending;
+          if (result.kind === "fallback") return fallbackModels(have, result.why);
+          if (result.kind !== "ok") return have;
+          modelsCache.set(cacheKey, {
+            items: result.items,
+            until: Date.now() + MODELS_CACHE_TTL_MS,
+          });
+          return buildModelsFrom(result.items, have);
         } catch (error) {
           if (error?.signIn === "expired") throw error;
           return have;
@@ -609,4 +746,11 @@ export const _internal = {
   withQuery,
   buildAttribution,
   appendAttributionQuery,
+  resetRequestState() {
+    resetGate();
+    usageCache.clear();
+    usageInFlight.clear();
+    modelsCache.clear();
+    modelsInFlight.clear();
+  },
 };

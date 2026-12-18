@@ -6,7 +6,7 @@
 
 ### LobsterAI plan models in magpie: browser sign-in, dynamic catalog, thinking levels, token renewal, real credit usage and daily check-in.
 
-[![version](https://img.shields.io/badge/version-0.5.1-111111)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.7.1-111111)](CHANGELOG.md)
 [![models](https://img.shields.io/badge/models-23%20fallback-6ea8fe)](#models)
 [![license](https://img.shields.io/badge/license-MIT-111111)](LICENSE)
 
@@ -54,7 +54,11 @@ Token handling:
 ## Request behavior
 
 - Base URL: `https://lobsterai-server.youdao.com`; model proxy: `/api/proxy/v1`.
-- Client version and UA follow the public 2026.12.11 desktop build (`LobsterAI/2026.12.11`, Chromium `150.0.7871.250`, Electron `43.5.0`).
+- Client version and UA follow the public 2026.12.17 desktop build (`LobsterAI/2026.12.17`, Electron `43.9.2`; Chromium `150.0.7871.250` carried over from 12.11 and not independently verified).
+- Per-account request gate: one upstream request in flight per account by default, with a random 250–500 ms gap between request starts. An SSE stream keeps its slot until the body ends or is cancelled. The plugin option `allow_parallel` raises the limit to 2 in flight per account while keeping the spacing; the declared host `maxConcurrency` is 2.
+- Unified cooldown: `40302` restrictions (recognized on 402, 403, or 200 responses) last until the server's recovery time and are not shortened by a later short cooldown; `429` cools down per `Retry-After` or 60 seconds, `402` for 60 seconds, and an ordinary `403` per `Retry-After` or 5 minutes. Every hook refuses locally while an account is cooling down.
+- Quota and model catalog responses are cached per account (30 s and 60 s) and concurrent calls are coalesced; a failed quota call no longer falls through to the profile request.
+- The installed copy writes a sanitized request audit to `~/.cache/magpie/lobsterai-audit.log` (time, method, path, status, duration, truncated error; no query strings, tokens, user ids, or bodies; `LOBSTERAI_AUDIT_FILE` overrides, 512 KB rotation).
 - Attribution query/body uses the official fields: `firstKeyfrom`, `latestKeyfrom`, `uuid`, `userId`, `version`; no `keyfrom=magpie`.
 - Capability and client-version headers apply only to `/api/models/available`, `/api/model-presets/*`, and `/api/proxy/*`; quota, profile, and activity calls do not carry them.
 - Chat requests send the official trace headers (`traceparent`, `x-lobster-turn-id`, `x-lobster-user-message` clipped to 200 characters), plus `accept-language`, `sec-fetch-*`, and `priority`.
@@ -66,6 +70,7 @@ Token handling:
 ## Quota and daily check-in
 
 - Quota reads `/api/user/quota` and merges campaign credits from `/api/user/profile-summary` (`creditItems`) into magpie's account card and `magpie quota`.
+- Multiple credit batches with different expiry dates collapse into 4 native rows: credit balance (with earliest expiry), plan quota bar (marked expired when past), reward summary (count · total · nearest expiry), and nearest expiries (3 days merged per `Asia/Shanghai` day). No custom page or panel is added.
 - Only `401` or explicit expired business codes mark `signIn: expired`; an ordinary `403` does not.
 - Daily check-in follows the desktop activity flow: slot lookup (`placement=desktop_sidebar`, `containerApiVersion=2`), context read, then `POST /api/client-activities/<activityCode>/actions/check_in` with `configRevision`, `idempotencyKey: daily-check-in-<uuid>`, and empty `payload`.
 - Concurrent check-ins per account are coalesced and return one result.
@@ -77,7 +82,8 @@ Token handling:
 
 ## Configuration
 
-- Option `hide_dsh` (default on): removes the DeepSeek Harness name from system instructions and tool descriptions. It does not guarantee account safety.
+- Option `hide_dsh` (default on): removes DeepSeek Harness / DSH plus third-party client and vendor names (Claude Code, Claude Agent SDK, Claude, Anthropic, Codex, OpenAI) from system instructions, developer messages, and tool descriptions. User messages and tool results stay unchanged. It does not guarantee account safety.
+- Option `allow_parallel` (default off): off keeps one request in flight per account; on allows up to 2 in flight. Both modes keep the 250–500 ms gap between request starts and remain conservative; verify with defaults first after a restriction lifts.
 - The plugin does not modify Desktop `inferenceModels` / `labelOverride`.
 - Legacy `lobsterai/deepseek-flash` keys in `modelNames` / `hiddenModels` migrate to `lobsterai/deepseek-v4.1-flash-1214`.
 
@@ -88,12 +94,15 @@ magpie plugin add github:magpie-provider-Zey/magpie-lobsterai-auth
 ```
 
 ```bash
-npm test       # 33 tests
+npm test       # 52 tests
 npm run check  # syntax check
 ```
 
 ## Evidence and provenance
 
+- 2026-12-18 (late 3): 0.7.1 identity hiding extension. `node --test` 52/52 pass; `npm run check` passes; new cases cover hiding DeepSeek Harness, Claude Code / Claude Agent SDK / Anthropic, and Codex / OpenAI in system instructions, developer messages, and tool descriptions, while user messages and tool results stay unchanged; turning the option off keeps only the original flagged-line rewording.
+- 2026-12-18 (late): 0.7.0 hardening. `node --test` 50/50 pass; `npm run check` passes; covers serial default and parallel 2, request spacing, SSE slot holding, JSON slot release, 402/403/429/40302 cooldowns without downgrade, quota failure skipping profile, quota/catalog cache dedupe, audit sanitization, plugin option and `maxConcurrency=2`. After restarting magpie, the live host reported `pluginConcurrency=2` and plugin options `hide_dsh` plus `allow_parallel` (Chinese label, top placement). At 19:30:55 local, one live account-status usage call wrote 3 sanitized audit lines (quota 200, profile-summary 200, models/available 200); a second call added no usage request (cache hit). Real chat concurrency and the on state were not exercised live.
+- 2026-12-18 (evening): `node --test` 41/41 pass; `npm run check` passes; installed copy synced and `/api/plugin-panels` / `/api/plugin-pages` no longer list a LobsterAI custom page or panel. The credit merge renders only through the host's native card; the success state was not screenshotted in the GUI under the restricted (40302) account and was checked with cached data and unit tests.
 - 2026-12-18: `node --test` 33/33 pass; `npm run check` passes. Read-only probes: `/api/models/available` returned HTTP 403 `code=40302` (`TEMP_RESTRICTED`, `restrictedUntil=2026-12-18T11:30:49.513Z`) for this account, the same with a minimal Bearer-only request; anonymous returned 401 `40100`; `/api/user/quota` and `/api/user/profile-summary` still returned 200 `code=0`; public `GET /api/models/pricing-catalog` returned 200 `code=0` with 23 text models.
 - 2026-12-17: `node --test` 27/27 pass; `npm run check` passes; the installed copy passes the same suite. Coverage includes public ids, raw request mapping, JSON/SSE echo, real-model passthrough, config migration, check-in `403` / `51102` / `51106→51104`, refresh coordination, context option filtering, and `agenticReady`.
 - Anti-fingerprint baseline was checked against the LobsterAI 2026.12.11 desktop client: attribution fields, client version/UA, capability header scope, and check-in idempotency key.
