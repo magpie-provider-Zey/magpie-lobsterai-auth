@@ -6,7 +6,7 @@
 
 ### 用 LobsterAI 账号在 magpie 里使用套餐模型：浏览器登录、动态模型目录、思考档位、自动续期、真实积分额度与每日签到。
 
-[![version](https://img.shields.io/badge/version-0.7.2-111111)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.7.4-111111)](CHANGELOG.md)
 [![models](https://img.shields.io/badge/models-dynamic%20catalog-6ea8fe)](#模型目录)
 [![license](https://img.shields.io/badge/license-MIT-111111)](LICENSE)
 
@@ -75,7 +75,7 @@
 - 归因参数和登录/刷新请求体使用官方字段：`firstKeyfrom`、`latestKeyfrom`、`uuid`、`userId`、`version`；不发送 `keyfrom=magpie`。
 - 能力头 `X-LobsterAI-Client-Capabilities` 与版本头只发给 `/api/models/available`、`/api/model-presets/*`、`/api/proxy/*`；额度、资料和活动接口不带。
 - 模型目录使用归因 query；`/api/user/quota` 不带归因；`/api/user/profile-summary` 带归因 query。
-- 聊天请求补充 `traceparent`、`x-lobster-turn-id`、`x-lobster-user-message`（该轮最后一条用户消息前 200 字符 URL 编码），以及 `accept-language`、`sec-fetch-*`、`priority` 头；只保留官方客户端行为，不注入 magpie 标记。
+- 聊天请求头对齐官方 2026.12.17 客户端：`x-lobster-session-id`（magpie 会话号，经 `chat.headers` 传入并清洗）、`traceparent`、`x-lobster-turn-id`、`x-lobster-user-message`（该轮最后一条用户消息前 200 字符 URL 编码）、`accept-language`；不发官方本地 token 代理不带的 `sec-fetch-*` 与 `priority`，不注入 magpie 标记。
 - JSON 请求缺少 `Content-Type` 时补 `application/json`。
 - 401 时自动刷新一次并重试原请求；重试仍失败返回 `X-Magpie-Sign-In: kept`，不直接判定账号失效。
 - 模型目录或签到等接口返回 HTTP 403 且业务码 `40302` / `data.accountAccess.state=TEMP_RESTRICTED` 时，不当作登录过期：保留兜底目录，把服务端原文与业务码作为 magpie 的 `fellBackWhy` 显示；按服务端 `restrictedUntil`（缺字段时从原文恢复时间解析）做账号级持久化退避，状态以账号哈希写入本地文件，跨进程/重启/插件重载共享；退避期间 `provider.models`、`usage`、`checkin`、`loader` 聊天与 `auth.refresh` 全部本地拒绝，不请求该账号。

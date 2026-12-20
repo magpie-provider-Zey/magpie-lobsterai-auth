@@ -40,7 +40,7 @@ import {
 import { claimDailyCheckIn, _checkinInternals } from "../lib/checkin.mjs";
 import { exchangeCode, refreshTokens } from "../lib/auth.mjs";
 import { adaptRequestBody } from "../lib/request.mjs";
-import { _internal } from "../index.mjs";
+import { _internal, LobsterAIAuthPlugin } from "../index.mjs";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -257,12 +257,36 @@ test("authorizedFetch chat request mirrors desktop proxy headers and trace conte
   assert.equal(headers.get("x-lobster-turn-id"), traceparent.split("-")[1]);
   assert.equal(headers.get("x-lobster-user-message"), "a".repeat(200));
   assert.equal(headers.get("accept-language"), "zh-CN");
-  assert.equal(headers.get("sec-fetch-site"), "none");
-  assert.equal(headers.get("sec-fetch-mode"), "no-cors");
-  assert.equal(headers.get("sec-fetch-dest"), "empty");
-  assert.equal(headers.get("priority"), "u=4, i");
+  // The 2026.12.17 desktop proxy (buildUpstreamRequestHeaders) sends none of
+  // these; they are renderer-only fetch metadata.
+  assert.equal(headers.get("sec-fetch-site"), null);
+  assert.equal(headers.get("sec-fetch-mode"), null);
+  assert.equal(headers.get("sec-fetch-dest"), null);
+  assert.equal(headers.get("priority"), null);
+  assert.equal(headers.get("x-lobster-model-preset"), null);
   assert.doesNotMatch(JSON.stringify([...headers.entries()]), /magpie/i);
   assert.doesNotMatch(url, /magpie/i);
+});
+
+test("chat.headers hook forwards magpie's session id as x-lobster-session-id", async () => {
+  const plugin = await LobsterAIAuthPlugin({ client: null });
+  const hook = plugin["chat.headers"];
+  const session = "ededab0f-7e9c-44a5-898b-5764bdb090b6";
+  const out = { headers: {} };
+  await hook({ sessionID: session, model: { providerID: "lobsterai-plugin" } }, out);
+  assert.equal(out.headers["x-lobster-session-id"], session);
+
+  const cleaned = { headers: {} };
+  await hook({ sessionID: "a/b c", model: { providerID: "lobsterai" } }, cleaned);
+  assert.equal(cleaned.headers["x-lobster-session-id"], "a_b_c");
+
+  const empty = { headers: {} };
+  await hook({ sessionID: "", model: { providerID: "lobsterai" } }, empty);
+  assert.equal(empty.headers["x-lobster-session-id"], undefined);
+
+  const foreign = { headers: {} };
+  await hook({ sessionID: session, model: { providerID: "other" } }, foreign);
+  assert.equal(foreign.headers["x-lobster-session-id"], undefined);
 });
 
 test("authorizedFetch quota request has no capability headers and no attribution query", async () => {

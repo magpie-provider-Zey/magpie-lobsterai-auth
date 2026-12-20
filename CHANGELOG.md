@@ -2,6 +2,16 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.7.4] - 2026-12-21
+
+### 修复
+
+- 聊天请求头对齐官方 2026.12.17 客户端的本地 token 代理（`openclawTokenProxy.ts` 的 `buildUpstreamRequestHeaders` 与 `llmUsageContext.ts`）：去掉官方不发的 `sec-fetch-site`、`sec-fetch-mode`、`sec-fetch-dest`、`priority` 四个头；保留 `accept-language`（Chromium 网络栈默认带）以及 `traceparent`、`x-lobster-turn-id`、`x-lobster-user-message`。`x-lobster-session-id` 继续由 `chat.headers` 把 magpie 的会话号传给上游，新增加载钩子用例覆盖会话号清洗、空值与别的 provider。
+
+### 文档
+
+- 测试：`node --test` 55/55，`npm run check` 通过。
+
 ## [0.7.3] - 2026-12-21
 
 ### 修复

@@ -6,7 +6,7 @@
 
 ### LobsterAI plan models in magpie: browser sign-in, dynamic catalog, thinking levels, token renewal, real credit usage and daily check-in.
 
-[![version](https://img.shields.io/badge/version-0.7.2-111111)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.7.4-111111)](CHANGELOG.md)
 [![models](https://img.shields.io/badge/models-dynamic%20catalog-6ea8fe)](#models)
 [![license](https://img.shields.io/badge/license-MIT-111111)](LICENSE)
 
@@ -61,7 +61,7 @@ Token handling:
 - The installed copy writes a sanitized request audit to `~/.cache/magpie/lobsterai-audit.log` (time, method, path, status, duration, truncated error; no query strings, tokens, user ids, or bodies; `LOBSTERAI_AUDIT_FILE` overrides, 512 KB rotation).
 - Attribution query/body uses the official fields: `firstKeyfrom`, `latestKeyfrom`, `uuid`, `userId`, `version`; no `keyfrom=magpie`.
 - Capability and client-version headers apply only to `/api/models/available`, `/api/model-presets/*`, and `/api/proxy/*`; quota, profile, and activity calls do not carry them.
-- Chat requests send the official trace headers (`traceparent`, `x-lobster-turn-id`, `x-lobster-user-message` for the turn's last user message, URL-encoded and capped at 200 characters), plus `accept-language`, `sec-fetch-*`, and `priority`.
+- Chat request headers match the official 2026.12.17 desktop client: `x-lobster-session-id` (magpie's session id via `chat.headers`, sanitized), `traceparent`, `x-lobster-turn-id`, `x-lobster-user-message` (the turn's last user message, URL-encoded and capped at 200 characters), and `accept-language`; no `sec-fetch-*` or `priority` (its local token proxy sends neither), and no magpie markers.
 - JSON requests default to `Content-Type: application/json`.
 - A 401 triggers one token refresh and retry; if the retry still fails, the response is marked `X-Magpie-Sign-In: kept` instead of immediately treating the account as expired.
 - An HTTP 403 with business code `40302` / `data.accountAccess.state=TEMP_RESTRICTED` is not treated as an expired sign-in: the static catalog is kept, the server message and code are shown as magpie's `fellBackWhy`, and the account is not asked again before `restrictedUntil`.
