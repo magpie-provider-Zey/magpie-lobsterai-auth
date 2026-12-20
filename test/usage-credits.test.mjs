@@ -112,8 +112,8 @@ test("normalizeQuota merges 18 credit items into a balance window, a plan pool b
   assert.equal(balance.name, "积分余额");
   assert.equal(balance.balance, 1710.4518);
   assert.equal(balance.unit, "credits");
-  assert.equal(balance.runsOut, 10.4518);
-  assert.equal(balance.runsOutAt, profile.creditItems[0].expiresAt);
+  assert.equal(balance.runsOut, undefined, "部分到期不写在无 limit 的钱包窗口上");
+  assert.equal(balance.runsOutAt, undefined, "部分到期不写在无 limit 的钱包窗口上");
 
   assert.equal(pool.name, "免费体验额度 · 已过期");
   assert.equal(pool.used, undefined, "an expired pool must not report a used percentage");
@@ -139,6 +139,23 @@ test("normalizeQuota merges 18 credit items into a balance window, a plan pool b
     result.windows.every((w) => w.balance === undefined || w.name === "积分余额"),
     "credit items must not each become a wallet window",
   );
+});
+
+test("normalizeQuota keeps runsOutAt/runsOut on the balance window only when the whole balance lapses at once", () => {
+  const now = Date.now();
+  const expiresAt = isoAfter(now, 2);
+  const profile = {
+    totalCreditsRemaining: 50,
+    creditItems: [
+      { label: "到期奖励 A", creditsRemaining: 30, expiresAt },
+      { label: "到期奖励 B", creditsRemaining: 20, expiresAt },
+    ],
+  };
+  const result = normalizeQuota({ planName: "免费" }, {}, profile, { now });
+  const [balance] = result.windows;
+  assert.equal(balance.name, "积分余额");
+  assert.equal(balance.runsOut, 50);
+  assert.equal(balance.runsOutAt, expiresAt);
 });
 
 test("normalizeQuota falls back to plan pool windows when profile-summary has no credit items", () => {
