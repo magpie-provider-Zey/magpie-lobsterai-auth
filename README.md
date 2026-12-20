@@ -6,7 +6,7 @@
 
 ### 用 LobsterAI 账号在 magpie 里使用套餐模型：浏览器登录、动态模型目录、思考档位、自动续期、真实积分额度与每日签到。
 
-[![version](https://img.shields.io/badge/version-0.7.1-111111)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.7.2-111111)](CHANGELOG.md)
 [![models](https://img.shields.io/badge/models-dynamic%20catalog-6ea8fe)](#模型目录)
 [![license](https://img.shields.io/badge/license-MIT-111111)](LICENSE)
 
@@ -86,7 +86,7 @@
 ### 额度
 
 - 套餐额度读取 `GET /api/user/quota`；活动赠送积分读取 `GET /api/user/profile-summary` 的 `creditItems`，两者在 `normalizeQuota` 中合并成账号卡片和 `magpie quota` 的额度窗口。
-- 多条不同到期日的赠送积分合并为 4 行原生窗口：积分余额（含最早到期提示）、套餐额度进度条（过期标「已过期」）、奖励明细摘要（笔数·合计·临近到期）、临近到期（取 3 个临近到期日按日合并）；不提供自定义页面或面板。
+- 多条不同到期日的赠送积分合并为 4 行原生窗口：积分余额（含最早到期提示）、套餐额度进度条（过期时改为纯附注文字行：只保留 `display` 与 `unit`，不带 `used`/`amount`/`limit`，标 `aside`，不参与主额度与路由）、奖励明细摘要（笔数·合计·临近到期）、临近到期（取 3 个临近到期日按日合并）；不提供自定义页面或面板。
 - 余额、总量、套餐等级分别显示；读取失败时返回已有窗口或明确错误，不把失败伪装成 0。
 - 只把 `401` 或明确过期业务码当作登录失效；普通 `403` 不标记 `signIn: expired`。
 

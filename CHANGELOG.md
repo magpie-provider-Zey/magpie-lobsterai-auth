@@ -2,6 +2,16 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.7.2] - 2026-12-21
+
+### 修复
+
+- 已过期的套餐额度池（如「免费体验额度 · 已过期」）改为纯附注文字行：保留 `300 / 300 credits` 的 `display` 与 `unit`，去掉 `used`/`amount`/`limit` 并标记 `aside: true`，宿主无法再反推出 100% 进度条，也不参与主额度或路由；主导额度回到「积分余额」与最早未到期批次的 `runsOutAt`。
+
+### 文档
+
+- 测试：新增过期池 `aside` 与非过期池保持主窗口用例；`node --test`、`npm run check` 通过。
+
 ## [0.7.1] - 2026-12-18
 
 ### 新增

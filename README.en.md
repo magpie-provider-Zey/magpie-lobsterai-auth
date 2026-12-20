@@ -6,7 +6,7 @@
 
 ### LobsterAI plan models in magpie: browser sign-in, dynamic catalog, thinking levels, token renewal, real credit usage and daily check-in.
 
-[![version](https://img.shields.io/badge/version-0.7.1-111111)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.7.2-111111)](CHANGELOG.md)
 [![models](https://img.shields.io/badge/models-dynamic%20catalog-6ea8fe)](#models)
 [![license](https://img.shields.io/badge/license-MIT-111111)](LICENSE)
 
@@ -70,7 +70,7 @@ Token handling:
 ## Quota and daily check-in
 
 - Quota reads `/api/user/quota` and merges campaign credits from `/api/user/profile-summary` (`creditItems`) into magpie's account card and `magpie quota`.
-- Multiple credit batches with different expiry dates collapse into 4 native rows: credit balance (with earliest expiry), plan quota bar (marked expired when past), reward summary (count · total · nearest expiry), and nearest expiries (3 days merged per `Asia/Shanghai` day). No custom page or panel is provided.
+- Multiple credit batches with different expiry dates collapse into 4 native rows: credit balance (with earliest expiry), plan quota bar (when expired it becomes a text-only note: keeps only `display` and `unit`, drops `used`/`amount`/`limit`, and is marked `aside` so it does not drive quota or routing), reward summary (count · total · nearest expiry), and nearest expiries (3 days merged per `Asia/Shanghai` day). No custom page or panel is provided.
 - Only `401` or explicit expired business codes mark `signIn: expired`; an ordinary `403` does not.
 - Daily check-in follows the desktop activity flow: slot lookup (`placement=desktop_sidebar`, `containerApiVersion=2`), context read, then `POST /api/client-activities/<activityCode>/actions/check_in` with `configRevision`, `idempotencyKey: daily-check-in-<uuid>`, and empty `payload`.
 - Concurrent check-ins per account are coalesced and return one result.

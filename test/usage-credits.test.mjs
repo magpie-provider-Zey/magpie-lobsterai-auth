@@ -116,9 +116,12 @@ test("normalizeQuota merges 18 credit items into a balance window, a plan pool b
   assert.equal(balance.runsOutAt, profile.creditItems[0].expiresAt);
 
   assert.equal(pool.name, "免费体验额度 · 已过期");
-  assert.equal(pool.used, 100);
-  assert.equal(pool.amount, 300);
-  assert.equal(pool.limit, 300);
+  assert.equal(pool.used, undefined, "an expired pool must not report a used percentage");
+  assert.equal(pool.amount, undefined, "an expired pool must not carry amount so the host cannot derive 100%");
+  assert.equal(pool.limit, undefined, "an expired pool must not carry limit so the host cannot derive 100%");
+  assert.equal(pool.display, "300 / 300 credits");
+  assert.equal(pool.unit, "credits");
+  assert.equal(pool.aside, true, "an expired pool must stay a note, not drive quota or routing");
   assert.equal(pool.resetsAt, undefined, "an expired pool must not show a future reset");
 
   assert.equal(detail.name, "奖励明细");
@@ -143,10 +146,29 @@ test("normalizeQuota falls back to plan pool windows when profile-summary has no
   const result = normalizeQuota(sampleQuota(), {}, null, { now });
   assert.equal(result.windows.length, 1);
   assert.equal(result.windows[0].name, "免费体验额度 · 已过期");
-  assert.equal(result.windows[0].used, 100);
-  assert.equal(result.windows[0].amount, 300);
-  assert.equal(result.windows[0].limit, 300);
+  assert.equal(result.windows[0].used, undefined);
+  assert.equal(result.windows[0].amount, undefined);
+  assert.equal(result.windows[0].limit, undefined);
+  assert.equal(result.windows[0].display, "300 / 300 credits");
+  assert.equal(result.windows[0].aside, true);
   assert.equal(result.balance, "0 credits");
+});
+
+test("normalizeQuota keeps an active pool as the main quota window", () => {
+  const now = Date.now();
+  const quota = {
+    ...sampleQuota(),
+    freeCreditsUsed: 40,
+    freeCreditsRemaining: 260,
+    freeCreditsExpired: false,
+    freeCreditsExpiresAt: isoAfter(now, 30),
+  };
+  const result = normalizeQuota(quota, {}, null, { now });
+  assert.equal(result.windows.length, 1);
+  assert.equal(result.windows[0].name, "免费体验额度");
+  assert.equal(result.windows[0].aside, undefined);
+  assert.equal(result.windows[0].used, (40 / 300) * 100);
+  assert.equal(result.windows[0].resetsAt, quota.freeCreditsExpiresAt);
 });
 
 test("normalizeQuota skips a past run-out time for expired credit items", () => {
@@ -210,6 +232,11 @@ test("auth.usage returns the merged credit windows without leaking credentials",
     assert.equal(result.windows.length, 4);
     assert.equal(result.windows[0].name, "积分余额");
     assert.equal(result.balance, "1,710.45 credits");
+    assert.equal(
+      result.windows.filter((w) => !w.aside).every((w) => w.used !== 100),
+      true,
+      "an expired pool must not leave a non-aside 100% window",
+    );
     const text = JSON.stringify(result);
     assert.doesNotMatch(text, /usage-refresh-secret|eyJ/);
   } finally {
