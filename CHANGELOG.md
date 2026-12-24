@@ -2,6 +2,23 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.7.5] - 2026-12-24
+
+### 修复
+
+- 对照 `pasze888/magpie-lobsterai-auth` 的 `lobsterai-9.4-parity` 分支吸收的健壮性修复，不改变本地已对齐的 2026.12.17 请求面：
+  - 聊天请求头 `x-lobster-user-message` 先替换孤立代理项（U+FFFD），畸形用户文本不再让 `encodeURIComponent` 抛错导致整个请求失败。
+  - 401 续期后的重试沿用上一轮的 `traceparent` / `x-lobster-turn-id`；单次可读的流式请求体（`ReadableStream` / 异步可迭代）不重放并补 `duplex: "half"`；请求体被改写时删除旧的 `content-length`。
+  - 要求 `off` / `none` 档位而模型没有 `off` 档时回退模型默认档，不再发送未声明的 `off`。
+  - 服务端显式 `supportsVideo: false` 时清除先前记住的视频能力（Kimi K3 仍固定为 true）。
+  - 粘贴回调输入含 `&` 但不是 `?code=...` 形式时按无法识别报错，不再把整串当授权码。
+  - 额度时间戳与积分项一样按北京时间解析：无时区的 `periodEnd` / `subscriptionEndAt` 不再被当成本机时区；纯日期 `YYYY-MM-DD` 的到期日能正确识别为已过期。
+  - 签到 `until` 的本地零点按目标时刻实际生效的时区偏移计算（跨夏令时不再差 1 小时）。
+
+### 文档
+
+- 测试：新增 `test/robustness.test.mjs`（10 条）；`node --test` 65/65，`npm run check` 通过。
+
 ## [0.7.4] - 2026-12-21
 
 ### 修复
