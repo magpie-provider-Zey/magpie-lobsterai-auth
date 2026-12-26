@@ -10,7 +10,7 @@
 [![models](https://img.shields.io/badge/models-dynamic%20catalog-6ea8fe)](#模型目录)
 [![license](https://img.shields.io/badge/license-MIT-111111)](LICENSE)
 
-<sub>私人仓库 · 仅限受邀成员使用 · 基于 <code>BowlongRise/magpie-lobsterai-auth</code> 0.4.0 · 维护 <a href="https://github.com/Zey0829">Zey0829</a></sub>
+<sub>非官方 · 独立分支 · 基于 BowlongRise/magpie-lobsterai-auth 0.4.0 · 维护 <a href="https://github.com/Zey0829">Zey0829</a></sub>
 
 </div>
 
